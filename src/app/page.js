@@ -30,7 +30,7 @@ const statusStyles = {
 
 async function request(path, options) {
  const response = await fetch(`${API}${path}`,  {
-    cache: "https://new-small-inventory-backend-rbjt04bl5-odl4.vercel.app/",
+    cache: "https://new-small-inventory-backend.vercel.app",
     ...options,
   });
 
