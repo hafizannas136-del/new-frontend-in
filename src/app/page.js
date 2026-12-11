@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-const API = "http://localhost:4000/api/products";
+const API = "https://new-small-inventory-backend.vercel.app/api/products";
 const EMPTY_FORM = { name: "", category: "", price: "", quantity: "" };
 
 const currency = new Intl.NumberFormat("en-PK", {
