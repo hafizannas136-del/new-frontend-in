@@ -28,12 +28,24 @@ const statusStyles = {
   "Out of stock": "bg-rose-50 text-rose-800",
 };
 
-async function request(path, options) {
- const response = await fetch(`${API}${path}`,  {
-    cache: "https://new-small-inventory-backend.vercel.app/api/products",
+async function request(path, options = {}) {
+  const response = await fetch(`${API}${path}`, {
+    cache: "no-store",
     ...options,
   });
 
+  if (response.status === 204) return null;
+
+  const data = await response.json().catch(() => null);
+
+  if (!response.ok || data === null) {
+    throw new Error(
+      data?.error || "Could not load or save inventory. Check the products API."
+    );
+  }
+
+  return data;
+}
   if (response.status === 204) return null;
 
   const data = await response.json().catch(() => null);
