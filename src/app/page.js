@@ -30,7 +30,7 @@ const statusStyles = {
 
 async function request(path, options) {
  const response = await fetch(`${API}${path}`,  {
-    cache: "no-store",
+    cache: "https://new-small-inventory-backend-rbjt04bl5-odl4.vercel.app/",
     ...options,
   });
 
@@ -47,7 +47,7 @@ async function request(path, options) {
 
 export default function InventoryPage() {
   const [products, setProducts] = useState([]);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState("");   
   const [category, setCategory] = useState("");
   const [stock, setStock] = useState("");
   const [loading, setLoading] = useState(true);
