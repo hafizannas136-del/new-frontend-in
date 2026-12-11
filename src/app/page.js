@@ -28,34 +28,26 @@ const statusStyles = {
   "Out of stock": "bg-rose-50 text-rose-800",
 };
 
-async function request(path, options = {}) {
+
+async function request(path = "", options = {}) {
   const response = await fetch(`${API}${path}`, {
     cache: "no-store",
     ...options,
   });
 
-  if (response.status === 204) return null;
+  if (response.status === 204) {
+    return null;
+  }
 
   const data = await response.json().catch(() => null);
 
   if (!response.ok || data === null) {
-    throw new Error(
-      data?.error || "Could not load or save inventory. Check the products API."
-    );
+    throw new Error(data?.error || `Inventory request failed (HTTP ${response.status}).`);
   }
 
   return data;
 }
-  if (response.status === 204) return null;
 
-  const data = await response.json().catch(() => null);
-
-  if (!response.ok || data === null) {
-    throw new Error(data?.error || "Could not load or save inventory. Check the products API.");
-  }
-
-  return data;
-}
 
 export default function InventoryPage() {
   const [products, setProducts] = useState([]);
