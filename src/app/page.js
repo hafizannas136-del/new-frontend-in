@@ -2,8 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 
-const BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "https://new-small-inventory-backend.vercel.app/";
+const BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:4000/"
+  "https://new-small-inventory-backend.vercel.app"
+
+).replace(/\/+$/, "");
 
 const PRODUCT_API = `${BASE_URL}/api/products`;
 const CUSTOMER_API = `${BASE_URL}/api/customers`;
