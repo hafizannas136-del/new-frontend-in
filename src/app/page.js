@@ -495,7 +495,7 @@ export default function InventoryPage() {
   });
 
   // PRODUCT DIALOG
-  function openProductDialog(type, product = null) {
+  function openProductDialog(type, product = null, orderIndex = null) {
     setProductForm(
       product
         ? {
@@ -508,7 +508,7 @@ export default function InventoryPage() {
     );
 
     setProductFormError("");
-    setProductDialog({ type, product });
+    setProductDialog({ type, product, orderIndex });
   }
 
   async function saveProduct(event) {
@@ -563,6 +563,9 @@ export default function InventoryPage() {
         );
 
         if (productDialog.type === "create") {
+          if (productDialog.orderIndex !== null && Number(product.quantity) > 0) {
+            updateManualOrderItem(productDialog.orderIndex, "productId", product.id);
+          }
           setActionSuccess({
             title: "Product Added Successfully",
             message: `${fields.name} has been added successfully.`,
@@ -579,7 +582,7 @@ export default function InventoryPage() {
   }
 
   // CUSTOMER DIALOG
-  function openCustomerDialog(type, customer = null) {
+  function openCustomerDialog(type, customer = null, fromOrder = false) {
     setCustomerForm(
       customer
         ? {
@@ -593,7 +596,7 @@ export default function InventoryPage() {
     );
 
     setCustomerFormError("");
-    setCustomerDialog({ type, customer });
+    setCustomerDialog({ type, customer, fromOrder });
   }
 
   async function saveCustomer(event) {
@@ -640,6 +643,11 @@ export default function InventoryPage() {
         );
 
         if (customerDialog.type === "create") {
+          if (customerDialog.fromOrder) {
+            setManualOrder(prev => ({ ...prev, customerId: customer.id }));
+            setManualOrderError("");
+            setManualOrderSuccess("");
+          }
           setActionSuccess({
             title: "Customer Added Successfully",
             message: `${fields.name} has been added successfully.`,
@@ -1344,14 +1352,6 @@ export default function InventoryPage() {
                 <p className="text-sm text-[#50647e]">
                   Loading customers and products...
                 </p>
-              ) : customers.length === 0 ? (
-                <p className="rounded-xl bg-[#fff5df] p-3 text-sm text-[#9c5100]">
-                  Add a customer first.
-                </p>
-              ) : products.every((p) => p.quantity <= 0) ? (
-                <p className="rounded-xl bg-[#fff5df] p-3 text-sm text-[#9c5100]">
-                  No products available in stock.
-                </p>
               ) : (
                 <form
                   onSubmit={createManualOrder}
@@ -1367,6 +1367,10 @@ export default function InventoryPage() {
                       className={inputClass}
                       value={manualOrder.customerId}
                       onChange={(e) => {
+                        if (e.target.value === "__add_customer__") {
+                          openCustomerDialog("create", null, true);
+                          return;
+                        }
                         setManualOrder((prev) => ({
                           ...prev,
                           customerId: e.target.value,
@@ -1377,6 +1381,7 @@ export default function InventoryPage() {
                       required
                     >
                       <option value="">Choose Customer</option>
+                      <option value="__add_customer__" className="bg-[#123a80] font-bold text-white" style={{backgroundColor:"#123a80",color:"#ffffff",fontWeight:700}}>＋ Add Customer</option>
                       {customers.map((customer) => (
                         <option
                           key={customer.id}
@@ -1386,6 +1391,7 @@ export default function InventoryPage() {
                         </option>
                       ))}
                     </select>
+                    <button type="button" onClick={()=>openCustomerDialog("create", null, true)} className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#123a80] bg-[#123a80] px-4 py-2.5 text-sm font-bold text-white shadow-md transition-colors hover:bg-[#174db1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123a80]"><Icon name="plus" className="size-4"/> Add Customer</button>
                   </div>
 
                   {/* PRODUCT HEADER */}
@@ -1452,16 +1458,17 @@ export default function InventoryPage() {
                               <select
                                 className={inputClass}
                                 value={item.productId}
-                                onChange={(e) =>
-                                  updateManualOrderItem(
-                                    index,
-                                    "productId",
-                                    e.target.value
-                                  )
-                                }
+                                onChange={(e) => {
+                                  if (e.target.value === "__add_product__") {
+                                    openProductDialog("create", null, index);
+                                    return;
+                                  }
+                                  updateManualOrderItem(index, "productId", e.target.value);
+                                }}
                                 required
                               >
                                 <option value="">Choose Product</option>
+                                <option value="__add_product__" className="bg-[#123a80] font-bold text-white" style={{backgroundColor:"#123a80",color:"#ffffff",fontWeight:700}}>＋ Add Product</option>
 
                                 {products
                                   .filter((p) => p.quantity > 0)
@@ -1474,6 +1481,7 @@ export default function InventoryPage() {
                                     </option>
                                   ))}
                               </select>
+                              <button type="button" onClick={()=>openProductDialog("create", null, index)} className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#123a80] bg-[#123a80] px-4 py-2.5 text-sm font-bold text-white shadow-md transition-colors hover:bg-[#174db1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123a80]"><Icon name="plus" className="size-4"/> Add Product</button>
                             </div>
 
                             <div>
