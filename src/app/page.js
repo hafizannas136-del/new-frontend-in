@@ -12,11 +12,14 @@ const BASE_URL = (
 const PRODUCT_API = `${BASE_URL}/api/products`;
 const CUSTOMER_API = `${BASE_URL}/api/customers`;
 const ORDER_API = `${BASE_URL}/api/orders`;
+const SUPPLIER_API = `${BASE_URL}/api/suppliers`;
 
 
 // Set NEXT_PUBLIC_USE_LIVE_API=true in .env.local to use your original backend.
-// Otherwise, all changes are made in local demo memory and reset on a full reload.
-const USE_LIVE_API = process.env.NEXT_PUBLIC_USE_LIVE_API === "true";
+// Otherwise, demo records are saved in this browser and restored on reload.
+const USE_LIVE_API = true;
+const AUTH_API = `${BASE_URL}/api/auth`;
+let accessToken = "";
 
 const bakeryCatalog = [
   ["Chocolate Fudge Cake", "Cakes", 1850, 18],
@@ -38,6 +41,11 @@ const seedCustomers = [
   {id:"C-103",name:"Sara Malik",phone:"0300-0000103",email:"sara@example.com",city:"Wah Cantt",address:"Demo address, New City"},
   {id:"C-104",name:"Usman Raza",phone:"0300-0000104",email:"usman@example.com",city:"Islamabad",address:"Demo address, G-11"},
 ];
+const seedSuppliers = [
+  {id:"S-101",name:"Demo Mill & Grains",contactPerson:"Sample contact",phone:"0300-0000201",email:"mill@example.com",city:"Rawalpindi",address:"Demo address",materials:"Flour, whole wheat",status:"Active",paymentTerms:"30 days",notes:""},
+  {id:"S-102",name:"Demo Dairy Supply",contactPerson:"Sample contact",phone:"0300-0000202",email:"dairy@example.com",city:"Islamabad",address:"Demo address",materials:"Butter, cream, milk",status:"Active",paymentTerms:"Cash on delivery",notes:""},
+  {id:"S-103",name:"Demo Packaging Co.",contactPerson:"Sample contact",phone:"0300-0000203",email:"packaging@example.com",city:"Wah Cantt",address:"Demo address",materials:"Cake boxes, paper bags",status:"Inactive",paymentTerms:"",notes:""}
+];
 const seedProducts = bakeryCatalog.map(([name,category,price,quantity], i) => ({id:"B-"+(101+i),name,category,price,quantity}));
 function makeOrder(id, customer, rows, status="Pending", source="manual", createdAt="2026-12-21T09:00:00+05:00"){
   return {id,customerId:customer.id,customerName:customer.name,phone:customer.phone,email:customer.email,city:customer.city,address:customer.address,items:rows,status,source,createdAt,paymentStatus:"Unpaid",totalAmount:rows.reduce((sum,row)=>sum+row.subtotal,0)};
@@ -46,6 +54,7 @@ function orderRow(p, quantity){return {product:p.id,productName:p.name,price:p.p
 let demo = {
   products:seedProducts.map(p=>({...p})),
   customers:seedCustomers.map(c=>({...c})),
+  suppliers:seedSuppliers.map(s=>({...s})),
   orders:[
     makeOrder("BK-1003",seedCustomers[0],[orderRow(seedProducts[0],1),orderRow(seedProducts[1],3)],"Pending","online","2026-12-21T10:30:00+05:00"),
     makeOrder("BK-1002",seedCustomers[1],[orderRow(seedProducts[3],6),orderRow(seedProducts[4],4)],"Confirmed","manual","2026-12-21T09:15:00+05:00"),
@@ -54,6 +63,23 @@ let demo = {
 };
 const clone = value => JSON.parse(JSON.stringify(value));
 function demoRequest(api,path,options){
+  if(api===SUPPLIER_API){
+    const method=options.method||"GET";
+    const rows=demo.suppliers;
+    if(method==="GET") return clone(rows);
+    const body=options.body?JSON.parse(options.body):{};
+    const id=decodeURIComponent(path.split("/")[1]||"");
+    if(method==="POST"){
+      const item={...body,id:"S-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,6)};
+      demo.suppliers=[item,...rows];
+      return clone(item);
+    }
+    const current=rows.find(x=>x.id===id);
+    if(!current) throw new Error("Supplier not found.");
+    if(method==="DELETE"){demo.suppliers=rows.filter(x=>x.id!==id);return null;}
+    if(method==="PUT"){const updated={...current,...body};demo.suppliers=rows.map(x=>x.id===id?updated:x);return clone(updated);}
+    throw new Error("Unsupported supplier operation.");
+  }
   const collection = api===PRODUCT_API?"products":api===CUSTOMER_API?"customers":"orders";
   const method=options.method||"GET";
   const rows=demo[collection];
@@ -99,6 +125,47 @@ function demoRequest(api,path,options){
   if(method==="DELETE"){demo[collection]=rows.filter(x=>x.id!==id);return null;}
   if(method==="PUT"){const updated={...current,...body};demo[collection]=rows.map(x=>x.id===id?updated:x);return clone(updated);}
   throw new Error("Unsupported demo operation.");
+}
+
+// Persist demo records together, so customer and supplier changes survive
+// reloads without resetting order history or stock to demo seed values.
+const DEMO_STORAGE_KEY = "bakeryflow.demo.v1";
+
+function persistentDemoRequest(api, path, options) {
+  if (typeof window === "undefined") {
+    throw new Error("Demo records are only available in the browser.");
+  }
+
+  let storage;
+  try {
+    storage = window.localStorage;
+    const saved = storage.getItem(DEMO_STORAGE_KEY);
+    if (saved !== null) {
+      const stored = JSON.parse(saved);
+      if (!stored || !["products","customers","suppliers","orders"].every(key =>
+        Array.isArray(stored[key])
+      )) {
+        throw new Error("Invalid saved workspace.");
+      }
+      demo = stored;
+    }
+  } catch (error) {
+    throw new Error("Could not open saved demo records. Enable browser storage and retry.");
+  }
+
+  const before = clone(demo);
+  const result = demoRequest(api, path, options);
+
+  if ((options.method || "GET").toUpperCase() !== "GET") {
+    try {
+      storage.setItem(DEMO_STORAGE_KEY, JSON.stringify(demo));
+    } catch (error) {
+      demo = before;
+      throw new Error("Could not save this change in browser storage. Free storage or enable live API mode.");
+    }
+  }
+
+  return result;
 }
 
 // Inline SVG icons: no icon package, external images or additional CSS required.
@@ -151,6 +218,7 @@ const navItems=[
   {id:"dashboard",label:"Overview",icon:"dashboard"},
   {id:"products",label:"Bakery inventory",icon:"box"},
   {id:"customers",label:"Customers",icon:"users"},
+  {id:"suppliers",label:"Supplier Management",icon:"truck"},
   {id:"orders",label:"Orders",icon:"receipt"},
 ];
 function StatCard({label,value,detail,icon,tone="blue"}){
@@ -238,9 +306,29 @@ const EMPTY_CUSTOMER = {
   city: "",
 };
 
+const EMPTY_SUPPLIER = {
+  name: "", contactPerson: "", phone: "", email: "", city: "",
+  address: "", materials: "", paymentTerms: "", status: "Active", notes: "",
+};
+const supplierFields = [
+  { key:"name", label:"Supplier / company name", required:true, maxLength:120 },
+  { key:"contactPerson", label:"Contact person", maxLength:100 },
+  { key:"phone", label:"Phone number", required:true, type:"tel", maxLength:30 },
+  { key:"email", label:"Email address", type:"email", maxLength:160 },
+  { key:"city", label:"City", maxLength:100 },
+  { key:"paymentTerms", label:"Payment terms", maxLength:120 },
+  { key:"materials", label:"Supplied products / ingredients", required:true, maxLength:500, wide:true },
+  { key:"address", label:"Address", maxLength:300, wide:true },
+  { key:"notes", label:"Notes", maxLength:1000, wide:true, multiline:true },
+];
+const supplierStatusClass = {
+  Active:"bg-[#e8f7ef] text-[#096842]",
+  Inactive:"bg-slate-100 text-slate-600",
+};
+
 const createEmptyManualOrder = () => ({
   customerId: "",
-  items: [{ productId: "", quantity: "1" }],
+  items: [{ rowId: "initial", productId: "", quantity: "1" }],
 });
 
 const currency = new Intl.NumberFormat("en-PK", {
@@ -276,11 +364,13 @@ const orderStatusStyles = {
 };
 
 async function request(api, path = "", options = {}) {
-  if (!USE_LIVE_API) return demoRequest(api, path, options);
+  if (!USE_LIVE_API) return persistentDemoRequest(api, path, options);
   const response = await fetch(`${api}${path}`, {
     cache: "no-store",
     ...options,
+    headers: { ...options.headers, Authorization: `Bearer ${accessToken}` },
   });
+  if (response.status === 401) window.dispatchEvent(new Event("inventory-session-expired"));
 
   if (response.status === 204) return null;
 
@@ -341,7 +431,71 @@ function SuccessDialog({ success, onClose }) {
   );
 }
 
-export default function InventoryPage() {
+export default function Page() {
+  const [ready,setReady]=useState(false);
+  const [token,setToken]=useState("");
+  const [email,setEmail]=useState("");
+  const [password,setPassword]=useState("");
+  const [error,setError]=useState("");
+  const [busy,setBusy]=useState(false);
+  function logout(){ accessToken=""; sessionStorage.removeItem("bakery-token"); setToken(""); setPassword(""); }
+  useEffect(()=>{
+    const saved=sessionStorage.getItem("bakery-token")||"";
+    accessToken=saved; setToken(saved); setReady(true);
+    window.addEventListener("inventory-session-expired",logout);
+    return ()=>window.removeEventListener("inventory-session-expired",logout);
+  },[]);
+async function login(e) {
+  e.preventDefault();
+  setBusy(true);
+  setError("");
+
+  try {
+    const response = await fetch(`${AUTH_API}/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password,
+      }),
+    });
+
+    const contentType =
+      response.headers.get("content-type") || "";
+
+    if (!contentType.includes("application/json")) {
+      throw new Error(
+        `Invalid API response. HTTP ${response.status}. Check ${AUTH_API}/login`
+      );
+    }
+
+    const data = await response.json();
+
+    if (!response.ok || !data.token) {
+      throw new Error(
+        data.error || data.message || "Login failed."
+      );
+    }
+
+    sessionStorage.setItem("bakery-token", data.token);
+    accessToken = data.token;
+    setToken(data.token);
+    setPassword("");
+
+  } catch (error) {
+    setError(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+  if(!ready) return <div className="p-8">Loading...</div>;
+  if(token) return <InventoryPage onLogout={logout}/>;
+  return <main className="grid min-h-screen place-items-center bg-[#081b36] p-5"><form onSubmit={login} className="w-full max-w-md space-y-5 rounded-3xl bg-white p-8 shadow-2xl text-[#102444]"><div className="grid size-14 place-items-center rounded-2xl bg-[#f5bd63]"><Icon name="croissant" className="size-8"/></div><h1 className="text-3xl font-black">BakeryFlow.</h1><p className="text-slate-500">Sign in to your management workspace</p><label className="block text-sm font-bold">Email<input className={inputClass+" mt-2"} type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label className="block text-sm font-bold">Password<input className={inputClass+" mt-2"} type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>{error&&<p role="alert" className="text-sm text-red-700">{error}</p>}<button disabled={busy} className={buttonClass+" w-full bg-[#123a80] text-white"}>{busy?"Signing in...":"Sign in"}</button></form></main>;
+}
+function InventoryPage({onLogout}) {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
   const [orderFilter, setOrderFilter] = useState("");
@@ -368,6 +522,17 @@ export default function InventoryPage() {
   const [customerForm, setCustomerForm] = useState(EMPTY_CUSTOMER);
   const [customerFormError, setCustomerFormError] = useState("");
   const [customerSaving, setCustomerSaving] = useState(false);
+
+  // SUPPLIERS
+  const [suppliers, setSuppliers] = useState([]);
+  const [supplierSearch, setSupplierSearch] = useState("");
+  const [supplierFilter, setSupplierFilter] = useState("");
+  const [supplierLoading, setSupplierLoading] = useState(true);
+  const [supplierError, setSupplierError] = useState("");
+  const [supplierDialog, setSupplierDialog] = useState(null);
+  const [supplierForm, setSupplierForm] = useState(EMPTY_SUPPLIER);
+  const [supplierFormError, setSupplierFormError] = useState("");
+  const [supplierSaving, setSupplierSaving] = useState(false);
 
   // ORDERS
   const [orders, setOrders] = useState([]);
@@ -416,11 +581,25 @@ export default function InventoryPage() {
         throw new Error("Customers API must return an array.");
       }
 
-      setCustomers(data);
+      setCustomers(data.map(item => ({ ...item, id: item.id || item._id })));
     } catch (error) {
       setCustomerError(error.message);
     } finally {
       setCustomerLoading(false);
+    }
+  }
+
+  async function loadSuppliers() {
+    setSupplierLoading(true);
+    setSupplierError("");
+    try {
+      const data = await request(SUPPLIER_API);
+      if (!Array.isArray(data)) throw new Error("Suppliers API must return an array.");
+      setSuppliers(data.map(item => ({ ...item, id: item.id || item._id })));
+    } catch (error) {
+      setSupplierError(error.message);
+    } finally {
+      setSupplierLoading(false);
     }
   }
 
@@ -446,6 +625,7 @@ export default function InventoryPage() {
   useEffect(() => {
     loadProducts();
     loadCustomers();
+    loadSuppliers();
     loadOrders();
   }, []);
 
@@ -472,6 +652,15 @@ export default function InventoryPage() {
     return `${customer.name} ${customer.email} ${customer.phone} ${customer.city}`
       .toLowerCase()
       .includes(term);
+  });
+
+  const activeSuppliers = suppliers.filter(supplier => supplier.status === "Active").length;
+  const filteredSuppliers = suppliers.filter(supplier => {
+    const term = supplierSearch.trim().toLowerCase();
+    return (!supplierFilter || supplier.status === supplierFilter) &&
+      [supplier.name, supplier.contactPerson, supplier.phone, supplier.email, supplier.city,
+        supplier.materials, supplier.address, supplier.paymentTerms]
+        .filter(Boolean).join(" ").toLowerCase().includes(term);
   });
 
   const filteredOrders = orders.filter((order) => {
@@ -630,11 +819,13 @@ export default function InventoryPage() {
           throw new Error("Customer name and phone are required.");
         }
 
-        const customer = await request(CUSTOMER_API, path, {
+        const savedCustomer = await request(CUSTOMER_API, path, {
           method: id ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(fields),
         });
+        const customer = { ...savedCustomer, id: savedCustomer?.id || savedCustomer?._id };
+        if (!customer.id) throw new Error("The API did not return a customer ID. Refresh the list before retrying.");
 
         setCustomers((items) =>
           id
@@ -663,13 +854,68 @@ export default function InventoryPage() {
     }
   }
 
+  function openSupplierDialog(type, supplier = null) {
+    setSupplierForm(supplier
+      ? Object.fromEntries(Object.keys(EMPTY_SUPPLIER).map(key => [key, supplier[key] ?? EMPTY_SUPPLIER[key]]))
+      : { ...EMPTY_SUPPLIER });
+    setSupplierFormError("");
+    setSupplierDialog({ type, supplier });
+  }
+
+  async function saveSupplier(event) {
+    event.preventDefault();
+    if (supplierSaving || !supplierDialog) return;
+    const id = supplierDialog.supplier?.id;
+    const path = id ? `/${encodeURIComponent(id)}` : "";
+    const type = supplierDialog.type;
+    setSupplierSaving(true);
+    setSupplierFormError("");
+    try {
+      if (type === "delete") {
+        await request(SUPPLIER_API, path, { method:"DELETE" });
+        setSuppliers(items => items.filter(item => item.id !== id));
+        setActionSuccess({
+          title:"Supplier Deleted Successfully",
+          message:`${supplierDialog.supplier.name} has been removed from the directory.`,
+        });
+      } else {
+        const fields = Object.fromEntries(Object.keys(EMPTY_SUPPLIER)
+          .map(key => [key, String(supplierForm[key] ?? "").trim()]));
+        if (!fields.name || !fields.phone || !fields.materials) {
+          throw new Error("Company name, phone, and supplied products are required.");
+        }
+        if (!/^\+?[0-9 ()-]{7,29}$/.test(fields.phone) || fields.phone.replace(/\D/g, "").length < 7) throw new Error("Enter a valid phone number.");
+        if (fields.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.email)) throw new Error("Enter a valid email address.");
+        const data = await request(SUPPLIER_API, path, {
+          method:id ? "PUT" : "POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(fields),
+        });
+        const supplier = {...data, id:data.id || data._id};
+        if (!supplier.id) throw new Error("The API did not return a supplier ID. Refresh the list before retrying.");
+        setSuppliers(items => id ? items.map(item => item.id === id ? supplier : item) : [supplier,...items]);
+        setActionSuccess({
+          title:id ? "Supplier Updated Successfully" : "Supplier Added Successfully",
+          message:`${fields.name} has been saved successfully.`,
+        });
+      }
+      setSupplierDialog(null);
+    } catch (error) {
+      setSupplierFormError(error.message);
+    } finally {
+      setSupplierSaving(false);
+    }
+  }
+
   // UNLIMITED MULTIPLE PRODUCT ORDER HELPERS
   function addManualOrderItem() {
+    const rowId = crypto.randomUUID();
+    requestAnimationFrame(()=>document.getElementById("order-product-rows")?.scrollTo({top:0}));
     setManualOrder((prev) => ({
       ...prev,
       items: [
+        { rowId, productId: "", quantity: "1" },
         ...prev.items,
-        { productId: "", quantity: "1" },
       ],
     }));
 
@@ -882,7 +1128,7 @@ export default function InventoryPage() {
   const activeLabel=navItems.find(item=>item.id===activeTab)?.label;
   const lowItems=products.filter(p=>p.quantity<=8).sort((a,b)=>a.quantity-b.quantity);
   const recentOrders=[...orders].sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0)).slice(0,4);
-  const refreshing=productLoading||customerLoading||orderLoading;
+  const refreshing=productLoading||customerLoading||supplierLoading||orderLoading;
   const inventoryValue=products.reduce((sum,p)=>sum+p.price*p.quantity,0);
 
   return (
@@ -900,14 +1146,15 @@ export default function InventoryPage() {
         </nav>
         <div className="mt-auto rounded-2xl border border-white/10 bg-white/5 p-4">
           <div className="flex items-center gap-2 text-sm font-semibold"><span className="size-2 rounded-full bg-emerald-400"/> {USE_LIVE_API?"Live API mode":"Demo workspace"}</div>
-          <p className="mt-2 text-xs leading-relaxed text-slate-300">{USE_LIVE_API?"Uses your configured API routes.":"Sample bakery data. Changes reset on full reload."}</p>
+          <p className="mt-2 text-xs leading-relaxed text-slate-300">{USE_LIVE_API?"Uses your configured API routes.":"Sample bakery data. Changes are saved in this browser."}</p>
         </div>
+        <button onClick={onLogout} className="mt-3 rounded-xl border border-white/20 p-2 text-sm font-semibold hover:bg-white/10">Logout</button>
         <div className="mt-5 flex items-center gap-3 border-t border-white/10 pt-5"><span className="grid size-10 place-items-center rounded-full bg-[#18385e] text-sm font-semibold">BA</span><div><p className="text-sm font-semibold">Bakery Admin</p><p className="text-xs text-slate-400">Management workspace</p></div></div>
       </aside>
       <div className="min-w-0 lg:ml-64">
         <header className="sticky top-0 z-30 flex min-h-[72px] items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 shadow-sm backdrop-blur sm:px-8">
           <div className="flex items-center gap-3"><button aria-label="Open navigation" aria-expanded={menuOpen} onClick={()=>setMenuOpen(true)} className="rounded-lg border border-slate-200 p-2 text-xl lg:hidden"><Icon name="menu"/></button><div className="text-sm font-semibold text-slate-500"><span className="hidden sm:inline">Workspace / </span><span className="text-[#123a80]">{activeLabel}</span></div></div>
-          <div className="flex items-center gap-2"><button aria-label="Refresh data" disabled={refreshing} onClick={()=>Promise.all([loadProducts(),loadCustomers(),loadOrders()])} className={buttonClass+" border border-slate-200 bg-white text-[#123a80] hover:bg-slate-50"}><Icon name="refresh" className={refreshing?"inline-block size-5 motion-safe:animate-spin":"inline-block size-5"}/> <span className="hidden sm:inline">Refresh</span></button><button onClick={()=>{setShowOrderForm(true);navigate("orders");window.requestAnimationFrame(()=>document.getElementById("create-bakery-order")?.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"}));}} className={buttonClass+" bg-[#123a80] text-white hover:bg-[#174db1]"}><Icon name="plus" className="mr-1 inline-block size-5"/> New order</button></div>
+          <div className="flex items-center gap-2"><button aria-label="Refresh data" disabled={refreshing} onClick={()=>Promise.all([loadProducts(),loadCustomers(),loadSuppliers(),loadOrders()])} className={buttonClass+" border border-slate-200 bg-white text-[#123a80] hover:bg-slate-50"}><Icon name="refresh" className={refreshing?"inline-block size-5 motion-safe:animate-spin":"inline-block size-5"}/> <span className="hidden sm:inline">Refresh</span></button><button onClick={()=>{setShowOrderForm(true);navigate("orders");window.requestAnimationFrame(()=>document.getElementById("create-bakery-order")?.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"}));}} className={buttonClass+" bg-[#123a80] text-white hover:bg-[#174db1]"}><Icon name="plus" className="mr-1 inline-block size-5"/> New order</button></div>
         </header>
         <main className="mx-auto max-w-[1680px] space-y-6 px-4 py-6 sm:px-8 sm:py-8">
           {activeTab==="dashboard"&&<>
@@ -1274,6 +1521,78 @@ export default function InventoryPage() {
           </>
         )}
 
+        {/* SUPPLIERS TAB */}
+        {activeTab === "suppliers" && (
+          <>
+            <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white px-6 py-6 text-[#123a80] shadow-sm sm:px-8">
+              <div>
+                <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">Supplier Management</h1>
+                <p className="mt-3 text-sm text-[#50647e]">Manage all your suppliers in one place.</p>
+              </div>
+              <button
+                className={`${buttonClass} bg-[#123a80] text-[#ffffff] hover:bg-[#174db1]`}
+                onClick={()=>openSupplierDialog("create")}
+                disabled={supplierLoading || Boolean(supplierError)}
+              >
+                <Icon name="plus" className="mr-1 inline size-4"/> Add Supplier
+              </button>
+            </section>
+            <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+              {[
+                ["Total Suppliers",suppliers.length],
+                ["Active Suppliers",activeSuppliers],
+                ["Inactive Suppliers",suppliers.length-activeSuppliers],
+                ["Cities",new Set(suppliers.map(item=>item.city?.trim().toLowerCase()).filter(Boolean)).size],
+              ].map(([label,value])=>(
+                <div key={label} className="rounded-2xl border border-[#dce5f1] bg-[#ffffff] p-5 shadow-[0_6px_24px_#192d4d08] motion-safe:transition-all motion-safe:duration-200 hover:shadow-md">
+                  <p className="text-sm text-[#50647e]">{label}</p>
+                  <p className="mt-2 text-3xl font-bold">{supplierLoading || supplierError ? "—" : value}</p>
+                </div>
+              ))}
+            </section>
+            <section className="overflow-hidden rounded-2xl border border-[#dce5f1] bg-white shadow-[0_6px_24px_#192d4d08]">
+              <div className="space-y-4 p-4 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div><h2 className="text-xl font-bold">Supplier Directory</h2><p className="mt-1 text-sm text-slate-500">Contact information, supplied materials and vendor status.</p></div>
+                  <button className={buttonClass+" border border-slate-200 text-[#123a80] hover:bg-slate-50"} onClick={loadSuppliers} disabled={supplierLoading||supplierSaving}><Icon name="refresh" className="mr-1 inline size-4"/> Refresh</button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-[1fr_180px]">
+                  <label className="relative block"><Icon name="search" className="absolute left-3 top-3 size-5 text-slate-400"/><input className={inputClass+" pl-11"} value={supplierSearch} onChange={e=>setSupplierSearch(e.target.value)} aria-label="Search suppliers" placeholder="Search company, materials, contact or city..."/></label>
+                  <select className={inputClass} value={supplierFilter} onChange={e=>setSupplierFilter(e.target.value)} aria-label="Filter supplier status"><option value="">All statuses</option><option value="Active">Active</option><option value="Inactive">Inactive</option></select>
+                </div>
+              </div>
+              {supplierLoading ? <p className="border-t border-slate-200 p-6" role="status">Loading suppliers...</p> : supplierError ? (
+                <div className="border-t border-slate-200 p-6"><p className="mb-3 text-sm text-[#b21e3d]" role="alert">{supplierError}</p><button className={buttonClass+" bg-[#123a80] text-white"} onClick={loadSuppliers}>Try again</button></div>
+              ) : filteredSuppliers.length ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[940px] text-left text-sm">
+                    <thead className="bg-[#123a80] text-white"><tr>{["Supplier","Contact","Supplied items","Location","Payment terms","Status","Actions"].map(heading=><th className="px-4 py-3 text-xs font-semibold" key={heading} scope="col">{heading}</th>)}</tr></thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {filteredSuppliers.map(supplier=>(
+                        <tr key={supplier.id} className="align-top hover:bg-slate-50">
+                          <td className="px-4 py-4"><div className="flex min-w-[170px] items-start gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-50 text-[#123a80]"><Icon name="truck"/></span><div><p className="font-bold text-[#102444]">{supplier.name}</p><p className="mt-1 text-xs text-slate-500">{supplier.contactPerson||"No contact person"}</p></div></div></td>
+                          <td className="px-4 py-4"><p className="whitespace-nowrap font-medium">{supplier.phone}</p><p className="mt-1 max-w-[200px] break-all text-xs text-slate-500">{supplier.email||"—"}</p></td>
+                          <td className="max-w-[260px] whitespace-normal break-words px-4 py-4 font-medium">{supplier.materials}</td>
+                          <td className="max-w-[180px] whitespace-normal break-words px-4 py-4"><p className="font-medium">{supplier.city||"—"}</p><p className="mt-1 text-xs text-slate-500">{supplier.address||""}</p></td>
+                          <td className="max-w-[140px] break-words px-4 py-4">{supplier.paymentTerms||"—"}</td>
+                          <td className="px-4 py-4"><span className={"inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold "+(supplierStatusClass[supplier.status]||supplierStatusClass.Inactive)}><span className={"size-1.5 rounded-full "+(supplier.status==="Active"?"bg-emerald-600":"bg-slate-400")}/>{supplier.status}</span></td>
+                          <td className="whitespace-nowrap px-4 py-4"><div className="flex gap-2">
+                            <button aria-label={`Edit ${supplier.name}`} onClick={()=>openSupplierDialog("edit",supplier)} className="rounded-lg bg-blue-50 px-2.5 py-2 font-semibold text-[#1949a0] hover:bg-blue-100"><Icon name="edit" className="mr-1 inline size-4"/> Edit</button>
+                            <button aria-label={`Delete ${supplier.name}`} onClick={()=>openSupplierDialog("delete",supplier)} className="rounded-lg bg-rose-50 px-2.5 py-2 font-semibold text-[#b21e3d] hover:bg-rose-100"><Icon name="trash" className="inline size-4"/></button>
+                          </div></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="grid place-items-center gap-2 border-t border-slate-200 p-12 text-center"><span className="grid size-14 place-items-center rounded-2xl bg-blue-50 text-[#123a80]"><Icon name="truck" className="size-7"/></span><h3 className="font-bold">{suppliers.length?"No matching suppliers":"No suppliers yet"}</h3><p className="text-sm text-slate-500">{suppliers.length?"Try another search or status filter.":"Add your first bakery supplier to get started."}</p>{suppliers.length>0?<button onClick={()=>{setSupplierSearch("");setSupplierFilter("");}} className={buttonClass+" mt-2 border border-slate-200 text-[#123a80]"}>Clear filters</button>:<button onClick={()=>openSupplierDialog("create")} className={buttonClass+" mt-2 bg-[#123a80] text-white"}>Add supplier</button>}</div>
+              )}
+              {!supplierLoading&&!supplierError&&<p className="border-t border-[#dce5f1] px-4 py-3 text-xs text-slate-500">Showing {filteredSuppliers.length} of {suppliers.length} suppliers</p>}
+            </section>
+          </>
+        )}
+
         {/* ORDERS TAB */}
         {activeTab === "orders" && (
           <>
@@ -1395,7 +1714,7 @@ export default function InventoryPage() {
                   </div>
 
                   {/* PRODUCT HEADER */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#dce5f1] pt-5">
+                  <div className="sticky top-[72px] z-20 flex flex-wrap items-center justify-between gap-3 border-y border-[#dce5f1] bg-white py-4 shadow-sm">
                     <div>
                       <h3 className="text-lg font-bold">
                         Order Products
@@ -1415,7 +1734,7 @@ export default function InventoryPage() {
                   </div>
 
                   {/* PRODUCT ROWS */}
-                  <div className="space-y-4">
+                  <div id="order-product-rows" className="max-h-[55vh] overflow-y-auto space-y-4 pr-1">
                     {manualOrder.items.map((item, index) => {
                       const selectedProduct = products.find(
                         (p) => p.id === item.productId
@@ -1423,7 +1742,7 @@ export default function InventoryPage() {
 
                       return (
                         <div
-                          key={index}
+                          key={item.rowId}
                           className="rounded-2xl border border-[#e3e8ef] bg-[#f8fafc] p-4 shadow-[0_6px_24px_#192d4d08] motion-safe:transition-all motion-safe:duration-200 hover:shadow-md sm:p-5"
                         >
                           <div className="mb-4 flex items-center justify-between">
@@ -1734,6 +2053,33 @@ export default function InventoryPage() {
                     ? "Delete Product"
                     : "Save Product"}
               </button>
+            </div>
+          </form>
+        </FormDialog>
+      )}
+
+      {/* SUPPLIER DIALOG */}
+      {supplierDialog && (
+        <FormDialog onCancel={e=>{e.preventDefault();if(!supplierSaving)setSupplierDialog(null);}}>
+          <form onSubmit={saveSupplier} className="space-y-4">
+            <div className="flex items-center gap-3"><span className={"grid size-11 place-items-center rounded-xl "+(supplierDialog.type==="delete"?"bg-rose-50 text-[#b21e3d]":"bg-blue-50 text-[#123a80]")}><Icon name={supplierDialog.type==="delete"?"trash":"truck"}/></span><div><h2 className="text-xl font-bold">{{create:"Add Supplier",edit:"Edit Supplier",delete:"Delete Supplier"}[supplierDialog.type]}</h2></div></div>
+            {supplierDialog.type==="delete" ? (
+              <div className="rounded-xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-900">Permanently remove <strong>{supplierDialog.supplier.name}</strong> from your supplier directory?</div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {supplierFields.map(({key,label,required,type,maxLength,wide,multiline})=>(
+                  <label key={key} className={"grid gap-1 text-sm font-medium "+(wide?"sm:col-span-2":"")}>
+                    {label}{required?" *":""}
+                    {multiline?<textarea className={inputClass} rows={3} maxLength={maxLength} disabled={supplierSaving} value={supplierForm[key]} onChange={e=>setSupplierForm(form=>({...form,[key]:e.target.value}))}/>:<input className={inputClass} type={type||"text"} maxLength={maxLength} required={required} disabled={supplierSaving} value={supplierForm[key]} onChange={e=>setSupplierForm(form=>({...form,[key]:e.target.value}))}/>}
+                  </label>
+                ))}
+                <label className="grid gap-1 text-sm font-medium sm:col-span-2">Status<select className={inputClass} value={supplierForm.status} disabled={supplierSaving} onChange={e=>setSupplierForm(form=>({...form,status:e.target.value}))}><option value="Active">Active</option><option value="Inactive">Inactive</option></select></label>
+              </div>
+            )}
+            {supplierFormError&&<p className="rounded-xl bg-rose-50 p-3 text-sm text-[#b21e3d]" role="alert">{supplierFormError}</p>}
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button type="button" className={buttonClass+" border border-[#dce5f1]"} disabled={supplierSaving} onClick={()=>setSupplierDialog(null)}>Cancel</button>
+              <button type="submit" disabled={supplierSaving} className={buttonClass+(supplierDialog.type==="delete"?" bg-[#b21e3d] text-white hover:bg-rose-800":" bg-[#123a80] text-white hover:bg-[#174db1]")}>{supplierSaving?"Saving...":supplierDialog.type==="delete"?"Delete supplier":supplierDialog.type==="edit"?"Update supplier":"Save supplier"}</button>
             </div>
           </form>
         </FormDialog>
